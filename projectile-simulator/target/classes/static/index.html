@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador de Proyectiles - Física Mecánica</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // Componente principal
+    const ProjectileSimulator = () => {
+        const [formData, setFormData] = useState({
+            name: '',
+            initialVelocity: 50,
+            launchAngle: 45,
+            initialHeight: 0,
+            gravity: 9.81,
+            airResistance: 0,
+            mass: 1
+        });
+
+        const [result, setResult] = useState(null);
+        const [simulations, setSimulations] = useState([]);
+        const [loading, setLoading] = useState(false);
+        const [error, setError] = useState('');
+        const [activeTab, setActiveTab] = useState('simulate');
+        const chartRef = useRef(null);
+        const canvasRef = useRef(null);
+
+        const API_BASE = 'http://localhost:8080/api/projectiles';
+
+        // Cargar simulaciones guardadas
+        useEffect(() => {
+            fetchSimulations();
+        }, []);
+
+        const fetchSimulations = async () => {
+            try {
+                const response = await fetch(`${API_BASE}`);
+                const data = await response.json();
+                setSimulations(data);
+            } catch (err) {
+                console.error('Error fetching simulations:', err);
+            }
+        };
+
+        const handleInputChange = (e) => {
+            const { name, value } = e.target;
+            setFormData(prev => ({
+                ...prev,
+                [name]: parseFloat(value) || value
+            }));
+        };
+
+        const calculateProjectile = async (save = false) => {
+            setLoading(true);
+            setError('');
+
+            try {
+                const endpoint = save ? `${API_BASE}` : `${API_BASE}/calculate`;
+                const response = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(formData)
+                });
+
+                if (!response.ok) {
+                    throw new Error('Error en el cálculo');
+                }
+
+                const data = await response.json();
+
+                if (save) {
+                    setResult({
+                        maxHeight: data.maxHeight,
+                        rangeDistance: data.rangeDistance,
+                        flightTime: data.flightTime,
+                        trajectoryPoints: []
+                    });
+                    fetchSimulations();
+                    // Obtener trayectoria
+                    const trajectoryResponse = await fetch(`${API_BASE}/${data.id}/trajectory`);
+                    const trajectoryData = await trajectoryResponse.json();
+                    setResult(prev => ({ ...prev, trajectoryPoints: trajectoryData }));
+                } else {
+                    setResult(data);
+                }
+
+            } catch (err) {
+                setError('Error al calcular la simulación: ' + err.message);
+            } finally {
+                setLoading(false);
+            }
+        };
+
+        const deleteSimulation = async (id) => {
+            try {
+                await fetch(`${API_BASE}/${id}`, { method: 'DELETE' });
+                fetchSimulations();
+            } catch (err) {
+                console.error('Error deleting simulation:', err);
+            }
+        };
+
+        const loadSimulation = async (id) => {
+            try {
+                const response = await fetch(`${API_BASE}/${id}`);
+                const data = await response.json();
+
+                setFormData({
+                    name: data.name,
+                    initialVelocity: data.initialVelocity,
+                    launchAngle: data.launchAngle,
+                    initialHeight: data.initialHeight,
+                    gravity: data.gravity,
+                    airResistance: data.airResistance,
+                    mass: data.mass
+                });
+
+                setResult({
+                    maxHeight: data.maxHeight,
+                    rangeDistance: data.rangeDistance,
+                    flightTime: data.flightTime,
+                    trajectoryPoints: []
+                });
+
+                // Obtener trayectoria
+                const trajectoryResponse = await fetch(`${API_BASE}/${id}/trajectory`);
+                const trajectoryData = await trajectoryResponse.json();
+                setResult(prev => ({ ...prev, trajectoryPoints: trajectoryData }));
+
+                setActiveTab('simulate');
+            } catch (err) {
+                console.error('Error loading simulation:', err);
+            }
+        };
+
+        // Renderizar gráfico
+        useEffect(() => {
+            if (result && result.trajectoryPoints && result.trajectoryPoints.length > 0) {
+                renderChart();
+                renderAnimation();
+            }
+        }, [result]);
+
+        const renderChart = () => {
+            const canvas = document.getElementById('trajectoryChart');
+            if (!canvas) return;
+
+            const ctx = canvas.getContext('2d');
+
+            if (chartRef.current) {
+                chartRef.current.destroy();
+            }
+
+            const data = {
+                datasets: [{
+                    label: 'Trayectoria del Proyectil',
+                    data: result.trajectoryPoints.map(point => ({
+                        x: point.x,
+                        y: point.y
+                    })),
+                    borderColor: 'rgb(75, 192, 192)',
+                    backgroundColor: 'rgba(75, 192, 192, 0.2)',
+                    borderWidth: 2,
+                    pointRadius: 1,
+                    showLine: true,
+                    tension: 0.1
+                }]
+            };
+
+            const config = {
+                type: 'scatter',
+                data: data,
+                options: {
+                    responsive: true,
+                    scales: {
+                        x: {
+                            title: {
+                                display: true,
+                                text: 'Distancia Horizontal (m)'
+                            },
+                            min: 0
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: 'Altura (m)'
+                            },
+                            min: 0
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: true
+                        },
+                        title: {
+                            display: true,
+                            text: 'Simulación de Movimiento de Proyectil'
+                        }
+                    }
+                }
+            };
+
+            chartRef.current = new Chart(ctx, config);
+        };
+
+        const renderAnimation = () => {
+            const canvas = canvasRef.current;
+            if (!canvas || !result.trajectoryPoints.length) return;
+
+            const ctx = canvas.getContext('2d');
+            const width = canvas.width;
+            const height = canvas.height;
+
+            const maxX = Math.max(...result.trajectoryPoints.map(p => p.x));
+            const maxY = Math.max(...result.trajectoryPoints.map(p => p.y));
+
+            const scaleX = (width - 100) / maxX;
+            const scaleY = (height - 100) / maxY;
+
+            let currentPoint = 0;
+
+            const animate = () => {
+                ctx.clearRect(0, 0, width, height);
+
+                // Dibujar ejes
+                ctx.strokeStyle = '#333';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(50, height - 50);
+                ctx.lineTo(width - 50, height - 50);
+                ctx.moveTo(50, height - 50);
+                ctx.lineTo(50, 50);
+                ctx.stroke();
+
+                // Dibujar trayectoria completa (línea punteada)
+                ctx.setLineDash([5, 5]);
+                ctx.strokeStyle = '#ccc';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                result.trajectoryPoints.forEach((point, index) => {
+                    const x = 50 + point.x * scaleX;
+                    const y = height - 50 - point.y * scaleY;
+                    if (index === 0) {
+                        ctx.moveTo(x, y);
+                    } else {
+                        ctx.lineTo(x, y);
+                    }
+                });
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                // Dibujar trayectoria hasta el punto actual
+                ctx.strokeStyle = '#007bff';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                for (let i = 0; i <= currentPoint && i < result.trajectoryPoints.length; i++) {
+                    const point = result.trajectoryPoints[i];
+                    const x = 50 + point.x * scaleX;
+                    const y = height - 50 - point.y * scaleY;
+                    if (i === 0) {
+                        ctx.moveTo(x, y);
+                    } else {
+                        ctx.lineTo(x, y);
+                    }
+                }
+                ctx.stroke();
+
+                // Dibujar proyectil
+                if (currentPoint < result.trajectoryPoints.length) {
+                    const point = result.trajectoryPoints[currentPoint];
+                    const x = 50 + point.x * scaleX;
+                    const y = height - 50 - point.y * scaleY;
+
+                    ctx.fillStyle = '#ff4444';
+                    ctx.beginPath();
+                    ctx.arc(x, y, 5, 0, 2 * Math.PI);
+                    ctx.fill();
+
+                    // Mostrar información del punto actual
+                    ctx.fillStyle = '#333';
+                    ctx.font = '12px Arial';
+                    ctx.fillText(`t: ${point.time.toFixed(2)}s`, x + 10, y - 10);
+                    ctx.fillText(`x: ${point.x.toFixed(1)}m`, x + 10, y + 5);
+                    ctx.fillText(`y: ${point.y.toFixed(1)}m`, x + 10, y + 20);
+                }
+
+                currentPoint++;
+                if (currentPoint < result.trajectoryPoints.length) {
+                    setTimeout(animate, 50);
+                }
+            };
+
+            animate();
+        };
+
+        return (
+            <div className="simulator-container">
+                <header className="header">
+                    <h1>🚀 Simulador de Proyectiles</h1>
+                    <p>Simulación de Movimiento de Proyectiles con Física Mecánica</p>
+                </header>
+
+                <nav className="nav-tabs">
+                    <button
+                        className={activeTab === 'simulate' ? 'tab active' : 'tab'}
+                        onClick={() => setActiveTab('simulate')}
+                    >
+                        Simular
+                    </button>
+                    <button
+                        className={activeTab === 'history' ? 'tab active' : 'tab'}
+                        onClick={() => setActiveTab('history')}
+                    >
+                        Historial
+                    </button>
+                </nav>
+
+                {activeTab === 'simulate' && (
+                    <div className="simulate-tab">
+                        <div className="content-grid">
+                            <div className="input-panel">
+                                <h2>Parámetros de Simulación</h2>
+
+                                <div className="form-group">
+                                    <label>Nombre de la Simulación:</label>
+                                    <input
+                                        type="text"
+                                        name="name"
+                                        value={formData.name}
+                                        onChange={handleInputChange}
+                                        placeholder="Ej: Tiro parabólico básico"
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label>Velocidad Inicial (m/s):</label>
+                                    <input
+                                        type="number"
+                                        name="initialVelocity"
+                                        value={formData.initialVelocity}
+                                        onChange={handleInputChange}
+                                        min="0.1"
+                                        step="0.1"
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label>Ángulo de Lanzamiento (°):</label>
+                                    <input
+                                        type="number"
+                                        name="launchAngle"
+                                        value={formData.launchAngle}
+                                        onChange={handleInputChange}
+                                        min="0"
+                                        max="90"
+                                        step="0.1"
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label>Altura Inicial (m):</label>
+                                    <input
+                                        type="number"
+                                        name="initialHeight"
+                                        value={formData.initialHeight}
+                                        onChange={handleInputChange}
+                                        min="0"
+                                        step="0.1"
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label>Gravedad (m/s²):</label>
+                                    <input
+                                        type="number"
+                                        name="gravity"
+                                        value={formData.gravity}
+                                        onChange={handleInputChange}
+                                        min="0.1"
+                                        step="0.01"
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label>Resistencia del Aire:</label>
+                                    <input
+                                        type="number"
+                                        name="airResistance"
+                                        value={formData.airResistance}
+                                        onChange={handleInputChange}
+                                        min="0"
+                                        step="0.01"
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label>Masa (kg):</label>
+                                    <input
+                                        type="number"
+                                        name="mass"
+                                        value={formData.mass}
+                                        onChange={handleInputChange}
+                                        min="0.1"
+                                        step="0.1"
+                                    />
+                                </div>
+
+                                <div className="button-group">
+                                    <button
+                                        onClick={() => calculateProjectile(false)}
+                                        disabled={loading}
+                                        className="btn btn-primary"
+                                    >
+                                        {loading ? 'Calculando...' : 'Calcular'}
+                                    </button>
+
+                                    <button
+                                        onClick={() => calculateProjectile(true)}
+                                        disabled={loading || !formData.name}
+                                        className="btn btn-secondary"
+                                    >
+                                        Guardar Simulación
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="results-panel">
+                                {error && (
+                                    <div className="error-message">
+                                        {error}
+                                    </div>
+                                )}
+
+                                {result && (
+                                    <div className="results">
+                                        <h2>Resultados de la Simulación</h2>
+
+                                        <div className="results-grid">
+                                            <div className="result-card">
+                                                <h3>Altura Máxima</h3>
+                                                <p className="result-value">{result.maxHeight?.toFixed(2)} m</p>
+                                            </div>
+
+                                            <div className="result-card">
+                                                <h3>Alcance</h3>
+                                                <p className="result-value">{result.rangeDistance?.toFixed(2)} m</p>
+                                            </div>
+
+                                            <div className="result-card">
+                                                <h3>Tiempo de Vuelo</h3>
+                                                <p className="result-value">{result.flightTime?.toFixed(2)} s</p>
+                                            </div>
+                                        </div>
+
+                                        <div className="chart-container">
+                                            <h3>Gráfico de Trayectoria</h3>
+                                            <canvas id="trajectoryChart" width="600" height="400"></canvas>
+                                        </div>
+
+                                        <div className="animation-container">
+                                            <h3>Animación de la Trayectoria</h3>
+                                            <canvas ref={canvasRef} width="600" height="400" className="animation-canvas"></canvas>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {activeTab === 'history' && (
+                    <div className="history-tab">
+                        <h2>Historial de Simulaciones</h2>
+
+                        {simulations.length === 0 ? (
+                            <p className="no-simulations">No hay simulaciones guardadas</p>
+                        ) : (
+                            <div className="simulations-grid">
+                                {simulations.map(simulation => (
+                                    <div key={simulation.id} className="simulation-card">
+                                        <h3>{simulation.name}</h3>
+                                        <div className="simulation-details">
+                                            <p><strong>Velocidad:</strong> {simulation.initialVelocity} m/s</p>
+                                            <p><strong>Ángulo:</strong> {simulation.launchAngle}°</p>
+                                            <p><strong>Alcance:</strong> {simulation.rangeDistance?.toFixed(2)} m</p>
+                                            <p><strong>Altura máx:</strong> {simulation.maxHeight?.toFixed(2)} m</p>
+                                            <p><strong>Tiempo:</strong> {simulation.flightTime?.toFixed(2)} s</p>
+                                            <p className="created-date">
+                                                {new Date(simulation.createdAt).toLocaleDateString()}
+                                            </p>
+                                        </div>
+                                        <div className="simulation-actions">
+                                            <button
+                                                onClick={() => loadSimulation(simulation.id)}
+                                                className="btn btn-load"
+                                            >
+                                                Cargar
+                                            </button>
+                                            <button
+                                                onClick={() => deleteSimulation(simulation.id)}
+                                                className="btn btn-delete"
+                                            >
+                                                Eliminar
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                <footer className="footer">
+                    <div className="footer-content">
+                        <p className="main-footer-text">Simulador de Proyectiles - Física Mecánica | Desarrollado con Spring Boot Reactivo</p>
+                        <div className="developer-info">
+                            <p className="developer-name">👩‍💻 Valeria Tobar Garzón</p>
+                            <p className="developer-program">🎓 Ingeniería de Software</p>
+                        </div>
+                    </div>
+                </footer>
+            </div>
+        );
+    };
+
+    // Renderizar la aplicación
+    ReactDOM.render(<ProjectileSimulator />, document.getElementById('root'));
+</script>
+</body>
+</html>
